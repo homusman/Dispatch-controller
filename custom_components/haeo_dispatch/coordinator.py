@@ -66,6 +66,7 @@ class DispatchCoordinator:
         self._tesla_self_use_conflicts = 0
         self.telemetry_errors = {}
         self.last_fault = None
+        self.decision_reason = "Not evaluated"
 
     @property
     def device_info(self):
@@ -183,6 +184,16 @@ class DispatchCoordinator:
             grid, leaf, tesla, self._selected_mode,
             self.grid_deadband_w, self.grid_hysteresis_w,
         )
+        self.decision_reason = (
+            "Planned export with near-zero Solis battery power and no material Tesla discharge; "
+            "Solis Self-use balances load; Tesla follows HAEO. Inferred from planned powers."
+            if self._selected_mode == "Solar shoulder" else
+            "Both battery targets are near zero; forced battery hold."
+            if self._selected_mode == "Hold" else
+            "Planned grid power is within the Self-use switching band."
+            if self._selected_mode == "Self-use" else
+            "Explicit planned battery dispatch with grid power outside the Self-use switching band."
+        )
         return self._selected_mode
 
     def _limits(self, which, target):
@@ -221,8 +232,8 @@ class DispatchCoordinator:
             self.tesla_limit_reason = "None"
             self.tesla_effective_target_w = 0
             return "Hold | Leaf 0 W | Tesla 0 W"
-        if mode == "Self-use":
-            parts = ["Self-use", "Solis auto"]
+        if mode in ("Self-use", "Solar shoulder"):
+            parts = [mode, "Solis auto (load balancing)" if mode == "Solar shoulder" else "Solis auto"]
             self.leaf_limit_reason = "None"
         else:
             parts = ["Arbitrage"]
@@ -243,7 +254,7 @@ class DispatchCoordinator:
     def _switch_summary(self, mode):
         """Compare requested and actual switch states in the status line."""
         expected = {
-            "leaf": "on" if mode == "Self-use" else "off",
+            "leaf": "on" if mode in ("Self-use", "Solar shoulder") else "off",
             "tesla": "off",
         }
         parts = []
@@ -425,7 +436,7 @@ class DispatchCoordinator:
                 if not self.enabled:
                     # Preview the intended commands, never imply they were sent.
                     self.leaf_command_w = (
-                        None if proposed == "Self-use" else
+                        None if proposed in ("Self-use", "Solar shoulder") else
                         (0 if proposed == "Hold" else self._limits("leaf", leaf))
                     )
                     self.tesla_command_w = (
@@ -440,7 +451,7 @@ class DispatchCoordinator:
                     self._current_mode = "Hold"
                     self.leaf_command_w = 0
                     self.tesla_command_w = 0
-                elif proposed == "Self-use":
+                elif proposed in ("Self-use", "Solar shoulder"):
                     await self._dispatch("leaf", 0, forced=False)
                     await self._dispatch(
                         "tesla", tesla, force_write=self._current_mode != proposed
@@ -459,6 +470,7 @@ class DispatchCoordinator:
                     self.status = summary + self._switch_summary(proposed)
                 self.status += self._telemetry_summary()
             except Exception as exc:
+                self.decision_reason = ("Dispatch error: " + str(exc))[:255]
                 self.last_fault = {
                     "time": datetime.now(timezone.utc).isoformat(),
                     "reason": str(exc),

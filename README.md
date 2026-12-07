@@ -1,6 +1,6 @@
 # HAEO Dispatch Controller
 
-**v0.2.5 — HAEO owns the economic decisions.** This custom HACS integration translates HAEO battery power targets into Solis and Fronius commands. It does **not** implement proportional grid feedback, battery reallocation, or a second optimization loop.
+**HAEO owns the economic decisions.** This custom HACS integration translates HAEO battery power targets into Solis and Fronius commands. It does **not** implement proportional grid feedback, battery reallocation, or a second optimization loop.
 
 ## How it works
 
@@ -8,11 +8,12 @@ HAEO publishes its current optimized active-power targets for the grid, Leaf bat
 
 | Mode | Conditions | Solis / Leaf | Fronius / Tesla |
 | --- | --- | --- | --- |
-| **Hold** | Both HAEO battery targets near 0 W | Forced 0 W | Forced 0 W |
+| **Solar shoulder** | Planned export, near-zero Solis target, no material Tesla discharge | Native Solis hardware Self-use for load balancing | HAEO Tesla target, including charging |
+| **Hold** | Both HAEO battery targets near 0 W, outside solar-shoulder operation | Forced 0 W | Forced 0 W |
 | **Self-use** | Grid target within the configured switching threshold | Native Solis hardware self-use | HAEO's **Tesla** signed power target |
 | **Arbitrage** | Grid target beyond the configured switching threshold | HAEO's **Leaf** signed target | HAEO's **Tesla** signed target |
 
-Hold has priority when both individual battery targets are near zero. HAEO grid active power is **positive import / negative export**; HAEO battery active power is **positive discharge / negative charge**, in kW. Inverter actuator numbers use the same battery power sign, in W.
+Solar shoulder is evaluated before Hold, so a solar-surplus plan does not force both batteries to ignore actual load shortfalls. Otherwise Hold has priority when both battery targets are near zero. HAEO grid active power is **positive import / negative export**; HAEO battery active power is **positive discharge / negative charge**, in kW. Inverter actuator numbers use the same battery power sign, in W.
 
 **Note:** In self-use mode, Solis operates autonomously and therefore may deviate from the optimized Leaf SoC trajectory. This is an explicitly chosen tradeoff; the dispatcher **does not** independently compensate for grid error. More accurate real-time load inputs and frequent HAEO reoptimization should reduce deviations. Fronius still follows the HAEO Tesla power target.
 
@@ -43,7 +44,9 @@ Home Assistant → Settings → Devices & services → HAEO Dispatch Controller 
 ## Controls and diagnostics
 
 - **Dispatch enabled** switch: OFF at startup. When disabled, the controller uses **Shadow** status to show the exact decision it would make, without writing to the inverters.
-- **Dispatch mode**: Disabled, Hold, Self-use, Arbitrage, or Error.
+- **Dispatch mode**: Disabled, Hold, Self-use, Solar shoulder, Arbitrage, or Error.
+- **Dispatch decision reason**: Explains why the selected operating state applies.
+- **Dispatch status attributes**: Include selected mode (also in Shadow), requested Solis control, actual Self-use switch state, dispatch-enabled state and shoulder battery entry/exit thresholds. The actual switch state is feedback from HA, not proof of physical inverter execution.
 - **Dispatch status**: A concise human-readable summary including operating mode and intended power commands, any actuator clamps, or faults.
 - **HAEO grid / Leaf / Tesla power**, measured grid power, and **Solis / Fronius command** sensors remain available for numeric comparisons.
 - The six extra Fronius troubleshooting sensors from v0.2.1–v0.2.3 are no longer created. HA's entity registry may retain old unavailable entries; remove those through the entity registry if desired.
@@ -51,6 +54,7 @@ Home Assistant → Settings → Devices & services → HAEO Dispatch Controller 
 ### Status examples
 
 ```text
+Shadow | Solar shoulder | Solis auto (load balancing) | Tesla -2000 W
 Shadow | Self-use | Solis auto | Tesla +2200 W
 Self-use | Solis auto | Tesla +2200 W
 Arbitrage | Leaf +1800 W | Tesla -1000 W
@@ -69,7 +73,7 @@ From startup, Hold or Self-use, Arbitrage requires planned import or export abov
 deadband plus hysteresis. Once in Arbitrage, the controller returns to Self-use at
 deadband or below. At the defaults, a 150 W target stays in Self-use, 201 W enters
 Arbitrage, and 100 W returns to Self-use. Setting hysteresis to zero restores a
-single threshold. Both battery targets within 80 W still select Hold first.
+single threshold. Solar shoulder is evaluated before Hold when export meets its threshold.
 
 Mode selection uses the same hysteresis in Shadow and live operation. Stopping
 dispatch or encountering an input or actuator error resets its mode memory.
@@ -86,7 +90,7 @@ This is experimental software, not an export limiter or a BMS safety controller.
 - Dispatch values are clamped only to the Number actuator's exposed min/max. **No SoC interlocks are enforced here**: battery/inverter firmware must prevent unsafe charging or discharging and may allow 0%/99.9% recalibration. Configure battery operating reserves in HAEO or physical battery controls as appropriate.
 - If an input becomes unavailable or a HAEO plan has not reported for over 15 minutes, the controller requests zero-power hold while enabled. Check actual inverter state: network/service errors may prevent these requests.
 - Explicitly switching dispatch OFF requests zero-power hold on both batteries. Starting/restarting Home Assistant leaves dispatch OFF **without** transmitting a new inverter command.
-- Measured battery/grid power inputs are optional diagnostics. Missing, unavailable or invalid telemetry is reported without interrupting valid HAEO commands. The dispatcher does not use their power errors to tune commands.
+- Measured battery/grid power inputs remain available for diagnostics and sanity checks, but the dispatcher does not use their power errors to tune commands.
 
 ## Faster HAEO updates
 
@@ -100,23 +104,10 @@ Improve the HAEO load forecast: separate baseline household load from unpredicta
 
 
 
-## v0.2.12 — diagnostic telemetry does not interrupt dispatch
+## Solar-shoulder load balancing
 
-Actual grid and battery power mappings are optional diagnostics. A missing sensor,
-invalid unit or unavailable reading is reported in Dispatch status and its
-`telemetry_errors` attribute. Measured grid power and grid tracking error become
-unknown when missing, rather than retaining stale values or reporting zero.
+The dispatcher infers this state from planned powers, not time of day or a solar sensor. Entry requires export greater than grid deadband plus hysteresis, a Solis battery target within +/-80 W, and a Tesla discharge target no greater than 80 W. Tesla charging is allowed and its signed HAEO setpoint is retained. Once selected, shoulder operation continues while export exceeds the grid deadband, the Solis target remains within +/-160 W and Tesla discharge is at most 160 W. These battery bands are fixed; the existing grid settings control the export band. At the defaults, entry needs over 200 W export and exit occurs at 100 W or less. Crossing a battery band re-evaluates the ordinary Hold/Self-use/Arbitrage rules.
 
-A valid HAEO plan continues to dispatch without these readings. Configure can
-clear an obsolete actual-power mapping. A measured load sensor is not required.
-This does not add grid feedback or substitute measured power for the HAEO plan.
+Solar shoulder uses the existing Solis Self-use switch, without forcing maximum discharge or changing export-limit registers. Solis may discharge to cover real load shortfalls or charge from actual surplus; its SoC trajectory may therefore differ from HAEO's plan. Material planned battery export retains explicit setpoints. Solis cannot cover deficits when its battery or inverter limits prevent discharge. This change does not add a HA feedback loop, alter tariffs, or modify HAEO optimization.
 
-The three HAEO plan sensors remain required, with the existing 15-minute freshness
-limit. Missing/stale plans still use the configured fallback; actuator faults and
-explicit disable still request 0 W hold. This release does not fix upstream HAEO
-plan outages. Dispatch status now retains `last_fault` (time, kind, reason) after
-recovery, making short failures diagnosable. It resets when the integration reloads.
-
-Update in HACS, restart, inspect Shadow status and explicitly enable dispatch.
-Choose a real net-grid-power sensor if you want measured-grid diagnostics; an
-obsolete template sensor need not be mapped.
+The Solis command sensor is intentionally unavailable in this state because there is no numerical forced-power command. Use Dispatch mode/status/reason and the actual Self-use switch to distinguish autonomous operation from Hold or an error. In Shadow these are proposed decisions; no commands are sent. Explicit disable, invalid-plan fallback and actuator-fault handling retain their existing stop policies. No additional mappings or Solis polling changes are needed.

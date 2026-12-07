@@ -20,7 +20,7 @@ class ModeTests(unittest.TestCase):
                 (200.01, "Arbitrage"), (150, "Arbitrage"), (100.01, "Arbitrage"),
                 (100, "Self-use"), (150, "Self-use"),
             ):
-                previous = mode.select_mode(sign * power, 0, -3500, previous, 100, 100)
+                previous = mode.select_mode(sign * power, 1000, -3500, previous, 100, 100)
                 self.assertEqual(previous, expected, (sign, power))
 
     def test_zero_hysteresis_matches_the_original_grid_threshold(self):
@@ -41,3 +41,24 @@ class ModeTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 mode.nonnegative_watts(value)
         self.assertEqual(mode.nonnegative_watts("125.5"), 125.5)
+
+
+class ShoulderTests(unittest.TestCase):
+    def test_zero_battery_export_selects_shoulder_before_hold(self):
+        self.assertEqual(mode.select_mode(-1000,0,0,None,100,100),"Solar shoulder")
+        self.assertEqual(mode.select_mode(-1000,0,-3500,None,100,100),"Solar shoulder")
+        self.assertEqual(mode.select_mode(1000,0,0,None,100,100),"Hold")
+
+    def test_material_battery_dispatch_is_preserved(self):
+        for leaf,tesla in ((1000,0),(-1000,0),(0,1000),(4000,5000)):
+            self.assertEqual(mode.select_mode(-1000,leaf,tesla,None,100,100),"Arbitrage")
+
+    def test_shoulder_has_grid_and_battery_hysteresis(self):
+        previous=None
+        for grid,leaf,tesla,expected in ((-200,0,-3500,"Self-use"),(-201,80,-3500,"Solar shoulder"),
+                (-150,150,-3500,"Solar shoulder"),(-150,161,-3500,"Self-use"),
+                (-1000,100,-3500,"Arbitrage"),(-1000,80,-3500,"Solar shoulder"),
+                (-1000,0,160,"Solar shoulder"),(-1000,0,161,"Arbitrage"),
+                (-1000,0,0,"Solar shoulder"),(-100,0,0,"Hold")):
+            previous=mode.select_mode(grid,leaf,tesla,previous,100,100)
+            self.assertEqual(previous,expected,(grid,leaf,tesla))

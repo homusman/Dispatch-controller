@@ -130,7 +130,7 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         reason = dict(self.controller.last_fault)
         self.grid(-10000)
         await self.controller.tick()
-        self.assertEqual(self.controller.mode, "Arbitrage")
+        self.assertEqual(self.controller.mode, "Solar shoulder")
         self.assertEqual(self.controller.last_fault, reason)
         self.states.values["sensor.grid_plan"].last_reported -= timedelta(minutes=16)
         await self.controller.tick()
