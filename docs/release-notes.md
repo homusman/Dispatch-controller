@@ -1,12 +1,12 @@
-# HAEO Dispatch Controller - solar-shoulder load balancing
+# HAEO Dispatch Controller - native solar-shoulder export tracking
 
-Adds a visible **Solar shoulder** state for planned export with near-zero Solis battery power and no material Tesla discharge. Solis uses hardware Self-use to cover actual load shortfalls while Tesla retains its HAEO setpoint, including charging. This takes priority over Hold for solar-surplus plans. Material battery export retains explicit battery setpoints.
+Corrects v0.2.13 Solar shoulder: ordinary Self-use could charge the Solis battery instead of selling the planned surplus. Shoulder mode now uses the manually verified Solis native `grid_export` service, targeting HAEO's planned export with the same export ceiling. Tesla continues to follow its HAEO battery target. Material battery export still uses explicit setpoints.
 
-- Dispatch mode and status identify Solar shoulder and Solis auto (load balancing).
-- New Dispatch decision reason sensor explains the selection. Status attributes expose selected mode, requested control, actual Solis switch feedback and Shadow/live state.
-- Hysteresis: enter within +/-80 W Solis and at most 80 W Tesla discharge; retain up to 160 W. Export uses existing grid deadband/hysteresis settings.
-- No maximum-discharge requests, export-limit writes or independent HA grid feedback loop. No extra mappings or Solis polling changes.
-- Autonomous Solis operation can change its SoC from the planned trajectory and cannot prevent imports when discharge is unavailable.
-- Stop/fallback policies, actuator limits, input freshness and missing-telemetry handling are retained and tested.
+- Refresh native dispatch every 20 seconds with a 1-minute inverter failsafe.
+- Stop native dispatch before mode changes, manual disable, plan fallback, actuator fault handling and integration unload. Failed releases stay visible and are retried even while disabled.
+- New **Solis grid export target** and **Solis grid dispatch status** sensors, plus existing mode/reason diagnostics. Requests are not labelled as physically verified.
+- Legacy Self-Use switch ON releases the old forced-power interface and heartbeat; native export tracking is a separate interface, so the switch alone does not identify the operating mode.
+- Optional native-dispatch host and Modbus ID in Configure for installations with multiple Solis controllers. Single-controller selection works like the successful manual action.
+- Requires compatible Solis native dispatch firmware/service. Unsupported or failed commands produce Error and stop handling rather than silently using ordinary Self-use.
 
-Update through HACS and restart Home Assistant. Dispatch starts disabled: inspect Shadow mode and enable it when ready. Tests use simulated entities; no production hardware was modified.
+Update through HACS and restart HA. Inspect Shadow mode and the positive-watt grid export target before enabling dispatch. Compare measured grid power to the target after enabling. No production commands were sent during development; automated tests use simulated states and services.

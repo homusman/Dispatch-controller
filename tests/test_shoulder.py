@@ -23,6 +23,7 @@ source = ast.parse((ROOT / "coordinator.py").read_text(encoding="utf-8"))
 source.body = [node for node in source.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))]
 namespace = dict(asyncio=asyncio, datetime=datetime, timedelta=timedelta, timezone=timezone,
                  math=math, HomeAssistant=object, callback=lambda fn: fn,
+                 ServiceValidationError=type("ServiceValidationError", (ValueError,), {}),
                  _LOGGER=logging.getLogger(__name__), TICK_SECONDS=20, PLAN_MAX_AGE_SECONDS=900,
                  TELEMETRY_FIELDS=const.TELEMETRY_FIELDS,
                  DEFAULT_GRID_DEADBAND_W=mode.DEFAULT_GRID_DEADBAND_W,
@@ -53,13 +54,15 @@ class ShoulderDispatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def call(self,domain,service,data,blocking):
         self.calls.append((domain,service,dict(data)))
+        if domain == "solis_modbus":
+            return
         self.values[data["entity_id"]].state = str(data["value"]) if domain=="number" else "on" if service=="turn_on" else "off"
 
     async def test_shadow_is_visible_without_writes(self):
         await self.controller.tick()
         self.assertEqual(self.calls,[])
-        self.assertIn("Shadow | Solar shoulder | Solis auto (load balancing)",self.controller.status)
-        self.assertIn("Solis Self-use balances load",self.controller.decision_reason)
+        self.assertIn("Shadow | Solar shoulder | Solis grid export target 1000 W",self.controller.status)
+        self.assertIn("Solis tracks planned grid export",self.controller.decision_reason)
         self.assertIsNone(self.controller.leaf_command_w)
         self.assertEqual(self.controller.tesla_command_w,0)
         self.assertLess(len(self.controller.decision_reason),255)
@@ -122,7 +125,7 @@ class ShoulderDispatchTests(unittest.IsolatedAsyncioTestCase):
         sensor.coordinator=self.controller;sensor._key="status"
         attrs=sensor.extra_state_attributes
         self.assertEqual(attrs["selected_mode"],"Solar shoulder")
-        self.assertEqual(attrs["solis_control_request"],"Hardware Self-use")
+        self.assertEqual(attrs["solis_control_request"],"Native grid-export tracking")
         self.assertEqual(attrs["solis_self_use_switch"],"off")
         self.assertFalse(attrs["dispatch_enabled"])
 
@@ -131,7 +134,7 @@ class ShoulderDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.controller.enabled=True
         original=self.hass.services.async_call
         async def failing(domain,service,data,blocking):
-            if data['entity_id']=='switch.leaf' and service=='turn_on':
+            if data.get('entity_id')=='switch.leaf' and service=='turn_on':
                 raise ValueError('simulated Solis switch failure')
             await original(domain,service,data,blocking)
         self.hass.services.async_call=failing
@@ -141,3 +144,93 @@ class ShoulderDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.values['switch.leaf'].state,'off')
         self.assertEqual(self.values['number.tesla'].state,'0')
         self.assertIsNone(self.controller._selected_mode)
+
+
+    async def test_native_target_refreshes_with_failsafe_and_changes_with_plan(self):
+        self.controller.enabled=True
+        await self.controller.tick()
+        await self.controller.tick()
+        self.values['sensor.grid_plan']=state(-0.5,unit_of_measurement='kW')
+        await self.controller.tick()
+        native=[data for domain,service,data in self.calls if domain=='solis_modbus' and service=='solis_dispatch']
+        self.assertEqual([data['power_watts'] for data in native],[1000,1000,500])
+        self.assertEqual(native[-1],dict(mode='grid_export',power_watts=500,export_limit_watts=500,failsafe_minutes=1))
+        self.assertTrue(self.controller.solis_grid_dispatch_active)
+        self.assertEqual(self.controller.solis_grid_export_target_w,500)
+        self.assertIn('Actual tracking unverified',self.controller.solis_grid_dispatch_status)
+
+    async def test_native_release_precedes_explicit_dispatch_and_disable(self):
+        self.controller.enabled=True
+        await self.controller.tick()
+        self.calls.clear()
+        self.values['sensor.leaf_plan']=state(2,unit_of_measurement='kW')
+        await self.controller.tick()
+        self.assertEqual(self.calls[0],('solis_modbus','solis_dispatch_stop',{}))
+        self.assertEqual(self.controller.mode,'Arbitrage')
+        self.assertFalse(self.controller.solis_grid_dispatch_active)
+        self.values['sensor.leaf_plan']=state(0,unit_of_measurement='kW')
+        await self.controller.tick()
+        self.calls.clear()
+        await self.controller.disable()
+        self.assertEqual(self.calls[0],('solis_modbus','solis_dispatch_stop',{}))
+        self.assertEqual(self.controller.mode,'Disabled')
+        self.assertFalse(self.controller.solis_grid_dispatch_active)
+        self.assertEqual(self.values['switch.leaf'].state,'off')
+
+    async def test_unsupported_native_dispatch_is_error_without_native_stop_writes(self):
+        self.controller.enabled=True
+        original=self.hass.services.async_call
+        async def unsupported(domain,service,data,blocking):
+            if domain=='solis_modbus' and service=='solis_dispatch':
+                raise namespace['ServiceValidationError']('Remote Dispatch unsupported')
+            await original(domain,service,data,blocking)
+        self.hass.services.async_call=unsupported
+        await self.controller.tick()
+        self.assertEqual(self.controller.mode,'Error')
+        self.assertIn('Remote Dispatch unsupported',self.controller.status)
+        self.assertNotIn(('solis_modbus','solis_dispatch_stop',{}),self.calls)
+        self.assertFalse(self.controller.solis_grid_dispatch_active)
+        self.assertEqual(self.values['switch.leaf'].state,'off')
+
+    async def test_failed_native_release_is_retried_while_disabled(self):
+        self.controller.enabled=True
+        await self.controller.tick()
+        original=self.hass.services.async_call
+        async def failed_stop(domain,service,data,blocking):
+            if domain=='solis_modbus' and service=='solis_dispatch_stop':
+                raise ValueError('stop connection failure')
+            await original(domain,service,data,blocking)
+        self.hass.services.async_call=failed_stop
+        await self.controller.disable()
+        self.assertTrue(self.controller.solis_grid_dispatch_active)
+        self.assertIn('Solis native grid release',self.controller.status)
+        self.hass.services.async_call=original
+        self.calls.clear()
+        await self.controller.tick()
+        self.assertEqual(self.calls[0],('solis_modbus','solis_dispatch_stop',{}))
+        self.assertFalse(self.controller.solis_grid_dispatch_active)
+        self.assertFalse(self.controller.enabled)
+
+    async def test_native_address_and_unload_cleanup(self):
+        self.controller.config.update(solis_dispatch_host='192.0.2.1',solis_dispatch_slave=2)
+        self.controller.enabled=True
+        await self.controller.tick()
+        native=next(data for domain,service,data in self.calls if service=='solis_dispatch')
+        self.assertEqual(native['host'],'192.0.2.1')
+        self.assertEqual(native['slave'],2)
+        self.calls.clear()
+        await self.controller.stop()
+        self.assertIn(('solis_modbus','solis_dispatch_stop',{'host':'192.0.2.1','slave':2}),self.calls)
+        self.assertFalse(self.controller.solis_grid_dispatch_active)
+
+    async def test_plan_outage_stops_native_before_self_use_fallback(self):
+        self.controller.enabled=True
+        self.controller.config['fallback_mode']='self_use'
+        await self.controller.tick()
+        self.calls.clear()
+        self.values['sensor.grid_plan']=state('unavailable',unit_of_measurement='kW')
+        await self.controller.tick()
+        self.assertEqual(self.calls[0],('solis_modbus','solis_dispatch_stop',{}))
+        self.assertEqual(self.controller.mode,'Error')
+        self.assertFalse(self.controller.solis_grid_dispatch_active)
+        self.assertEqual(self.values['switch.tesla'].state,'on')

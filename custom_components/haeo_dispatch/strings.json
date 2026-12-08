@@ -13,9 +13,9 @@
           "grid_plan": "HAEO grid active power (kW, positive import)",
           "leaf_plan": "HAEO Leaf active power (kW, positive discharge)",
           "tesla_plan": "HAEO Tesla active power (kW, positive discharge)",
-          "grid_actual": "Measured grid power (optional diagnostics, W or kW)",
-          "leaf_actual": "Measured Solis/Leaf battery power (optional diagnostics, W or kW)",
-          "tesla_actual": "Measured Fronius/Tesla battery power (optional diagnostics, W or kW)",
+          "grid_actual": "Measured grid power (W or kW)",
+          "leaf_actual": "Measured Solis/Leaf battery power (W or kW)",
+          "tesla_actual": "Measured Fronius/Tesla battery power (W or kW)",
           "leaf_soc": "Measured Leaf state of charge (%)",
           "tesla_soc": "Measured Tesla state of charge (%)",
           "leaf_number": "Solis forced battery power number",
@@ -23,11 +23,14 @@
           "leaf_switch": "Solis Self-Use Mode switch",
           "tesla_switch": "Fronius Self-Use Mode switch",
           "grid_deadband_w": "Grid deadband (W)",
-          "grid_hysteresis_w": "Grid hysteresis (W)"
+          "grid_hysteresis_w": "Grid hysteresis (W)",
+          "solis_dispatch_host": "Solis native dispatch host (optional)",
+          "solis_dispatch_slave": "Solis native dispatch Modbus ID"
         },
         "data_descriptions": {
           "grid_deadband_w": "Return to Self-use when the absolute planned grid power is at or below this value.",
-          "grid_hysteresis_w": "Additional watts above the deadband needed to enter Arbitrage. Zero disables hysteresis."
+          "grid_hysteresis_w": "Additional watts above the deadband needed to enter Arbitrage. Zero disables hysteresis.",
+          "solis_dispatch_host": "Leave blank only when the Solis integration can unambiguously select your inverter, as in the manual service test. Set its configured host when multiple Solis inverters are present."
         }
       }
     },
@@ -48,9 +51,9 @@
           "grid_plan": "HAEO grid active power (kW, positive import)",
           "leaf_plan": "HAEO Leaf active power (kW, positive discharge)",
           "tesla_plan": "HAEO Tesla active power (kW, positive discharge)",
-          "grid_actual": "Measured grid power (optional diagnostics, W or kW)",
-          "leaf_actual": "Measured Solis/Leaf battery power (optional diagnostics, W or kW)",
-          "tesla_actual": "Measured Fronius/Tesla battery power (optional diagnostics, W or kW)",
+          "grid_actual": "Measured grid power (W or kW)",
+          "leaf_actual": "Measured Solis/Leaf battery power (W or kW)",
+          "tesla_actual": "Measured Fronius/Tesla battery power (W or kW)",
           "leaf_soc": "Measured Leaf state of charge (%)",
           "tesla_soc": "Measured Tesla state of charge (%)",
           "leaf_number": "Solis forced battery power number",
@@ -58,11 +61,14 @@
           "leaf_switch": "Solis Self-Use Mode switch",
           "tesla_switch": "Fronius Self-Use Mode switch",
           "grid_deadband_w": "Grid deadband (W)",
-          "grid_hysteresis_w": "Grid hysteresis (W)"
+          "grid_hysteresis_w": "Grid hysteresis (W)",
+          "solis_dispatch_host": "Solis native dispatch host (optional)",
+          "solis_dispatch_slave": "Solis native dispatch Modbus ID"
         },
         "data_descriptions": {
           "grid_deadband_w": "Return to Self-use when the absolute planned grid power is at or below this value.",
-          "grid_hysteresis_w": "Additional watts above the deadband needed to enter Arbitrage. Zero disables hysteresis."
+          "grid_hysteresis_w": "Additional watts above the deadband needed to enter Arbitrage. Zero disables hysteresis.",
+          "solis_dispatch_host": "Leave blank only when the Solis integration can unambiguously select your inverter, as in the manual service test. Set its configured host when multiple Solis inverters are present."
         }
       }
     },

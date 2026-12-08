@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import logging
 import math
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_interval, async_track_state_change_event
 from datetime import timedelta
 from .mode import (
@@ -67,6 +68,10 @@ class DispatchCoordinator:
         self.telemetry_errors = {}
         self.last_fault = None
         self.decision_reason = "Not evaluated"
+        self.solis_grid_export_target_w = None
+        self.solis_grid_dispatch_active = False
+        self.solis_grid_dispatch_status = "No native grid dispatch requested"
+
 
     @property
     def device_info(self):
@@ -107,6 +112,18 @@ class DispatchCoordinator:
         if self._unsub_switches:
             self._unsub_switches()
             self._unsub_switches = None
+
+        if self.solis_grid_dispatch_active:
+            self.enabled = False
+            async with self._running:
+                await self._safe_stop("Dispatcher unloaded")
+
+    async def disable(self):
+        self.enabled = False
+        async with self._running:
+            self.mode = "Disabled"
+            await self._safe_stop("Dispatch disabled by user")
+            self.update()
 
     @callback
     def _on_switch_changed(self, _event):
@@ -186,7 +203,7 @@ class DispatchCoordinator:
         )
         self.decision_reason = (
             "Planned export with near-zero Solis battery power and no material Tesla discharge; "
-            "Solis Self-use balances load; Tesla follows HAEO. Inferred from planned powers."
+            "Solis tracks planned grid export in its fast loop; Tesla follows HAEO."
             if self._selected_mode == "Solar shoulder" else
             "Both battery targets are near zero; forced battery hold."
             if self._selected_mode == "Hold" else
@@ -227,13 +244,16 @@ class DispatchCoordinator:
 
     def _decision_summary(self, mode, leaf, tesla):
         """Concise plan/status shared by shadow and actual dispatch."""
+        self.solis_grid_export_target_w = (
+            max(0, int(round(-self.grid_target_w))) if mode == "Solar shoulder" else None
+        )
         if mode == "Hold":
             self.leaf_limit_reason = "None"
             self.tesla_limit_reason = "None"
             self.tesla_effective_target_w = 0
             return "Hold | Leaf 0 W | Tesla 0 W"
         if mode in ("Self-use", "Solar shoulder"):
-            parts = [mode, "Solis auto (load balancing)" if mode == "Solar shoulder" else "Solis auto"]
+            parts = [mode, f"Solis grid export target {self.solis_grid_export_target_w} W" if mode == "Solar shoulder" else "Solis auto"]
             self.leaf_limit_reason = "None"
         else:
             parts = ["Arbitrage"]
@@ -343,6 +363,52 @@ class DispatchCoordinator:
             raise ValueError(f"Power actuator state absent: {entity_id}")
         return float(state.state)
 
+    def _native_dispatch_address(self):
+        host = (self.config.get("solis_dispatch_host") or "").strip()
+        slave = int(self.config.get("solis_dispatch_slave", 1))
+        return {"host": host, "slave": slave} if host else ({"slave": slave} if slave != 1 else {})
+
+    async def _stop_grid_dispatch(self):
+        if not self.solis_grid_dispatch_active:
+            return
+        self.solis_grid_dispatch_status = "Native grid dispatch release pending"
+        await self.hass.services.async_call(
+            "solis_modbus", "solis_dispatch_stop", self._native_dispatch_address(), blocking=True
+        )
+        self.solis_grid_dispatch_active = False
+        self.solis_grid_dispatch_status = "Native grid dispatch release requested"
+
+    async def _track_grid_export(self, tesla):
+        # Release the legacy RC interface so its 30-second heartbeat cannot
+        # compete with native meter-based dispatch. ON here is not ordinary
+        # Self-use while the separate native dispatch block is active.
+        await self._dispatch("leaf", 0, forced=False)
+        if not self.hass.states.is_state(self.config["leaf_switch"], "on"):
+            raise ValueError("Solis legacy forced-power release was not acknowledged")
+        # Validate/send Tesla first; do not start a grid target on an actuator fault.
+        await self._dispatch("tesla", tesla, force_write=self._current_mode != "Solar shoulder")
+        was_active = self.solis_grid_dispatch_active
+        self.solis_grid_dispatch_active = True  # Also clean up partially failed writes.
+        self.solis_grid_dispatch_status = "Native grid-export request pending"
+        try:
+            await self.hass.services.async_call(
+                "solis_modbus", "solis_dispatch",
+                {**self._native_dispatch_address(), "mode": "grid_export",
+                 "power_watts": self.solis_grid_export_target_w,
+                 "export_limit_watts": self.solis_grid_export_target_w,
+                 "failsafe_minutes": 1}, blocking=True
+            )
+        except ServiceValidationError:
+            # Solis validates capability/arguments before writing. Do not send
+            # native stop writes to an inverter that rejected initial capability.
+            self.solis_grid_dispatch_active = was_active
+            self.solis_grid_dispatch_status = "Native dispatch validation rejected"
+            raise
+        self.solis_grid_dispatch_status = (
+            f"Requested {self.solis_grid_export_target_w} W export; refreshed every 20 s; "
+            "1 min inverter failsafe. Actual tracking unverified."
+        )
+
     async def _safe_stop(self, reason):
         """Reconcile both batteries to forced 0 W on every stop tick.
 
@@ -350,7 +416,14 @@ class DispatchCoordinator:
         a previous service-call attempt as a completed safe stop.
         """
         self._selected_mode = None
+        self.solis_grid_export_target_w = None
         pending = []
+        try:
+            await self._stop_grid_dispatch()
+        except Exception as exc:
+            pending.append("Solis native grid release")
+            self.solis_grid_dispatch_status = ("Release failed; retry pending: " + str(exc))[:255]
+            _LOGGER.exception("Failed releasing Solis native grid dispatch")
         for which in ("leaf", "tesla"):
             num = self.config[which + "_number"]
             sw = self.config[which + "_switch"]
@@ -393,6 +466,12 @@ class DispatchCoordinator:
         remain visible; an attempted command is never reported as verified.
         """
         self._selected_mode = None
+        try:
+            await self._stop_grid_dispatch()
+        except Exception as exc:
+            await self._safe_stop(reason + " | native grid release failed: " + str(exc))
+            return
+        self.solis_grid_export_target_w = None
         fallback_mode = self.config.get("fallback_mode", "hold")
         if fallback_mode != "self_use":
             await self._safe_stop(reason + " | fallback Hold")
@@ -434,6 +513,8 @@ class DispatchCoordinator:
                 summary = self._decision_summary(proposed, leaf, tesla)
                 self.mode = proposed if self.enabled else "Disabled"
                 if not self.enabled:
+                    # Retry a failed release even while disabled.
+                    await self._stop_grid_dispatch()
                     # Preview the intended commands, never imply they were sent.
                     self.leaf_command_w = (
                         None if proposed in ("Self-use", "Solar shoulder") else
@@ -446,12 +527,17 @@ class DispatchCoordinator:
                     self._current_mode = None
                     return
 
+                if proposed != "Solar shoulder":
+                    await self._stop_grid_dispatch()
                 if proposed == "Hold":
                     await self._safe_stop("HAEO planned battery hold")
                     self._current_mode = "Hold"
                     self.leaf_command_w = 0
                     self.tesla_command_w = 0
-                elif proposed in ("Self-use", "Solar shoulder"):
+                elif proposed == "Solar shoulder":
+                    await self._track_grid_export(tesla)
+                    self._current_mode = proposed
+                elif proposed == "Self-use":
                     await self._dispatch("leaf", 0, forced=False)
                     await self._dispatch(
                         "tesla", tesla, force_write=self._current_mode != proposed

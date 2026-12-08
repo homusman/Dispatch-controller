@@ -8,7 +8,7 @@ HAEO publishes its current optimized active-power targets for the grid, Leaf bat
 
 | Mode | Conditions | Solis / Leaf | Fronius / Tesla |
 | --- | --- | --- | --- |
-| **Solar shoulder** | Planned export, near-zero Solis target, no material Tesla discharge | Native Solis hardware Self-use for load balancing | HAEO Tesla target, including charging |
+| **Solar shoulder** | Planned export, near-zero Solis target, no material Tesla discharge | Native Solis grid-export tracking of HAEO target | HAEO Tesla target, including charging |
 | **Hold** | Both HAEO battery targets near 0 W, outside solar-shoulder operation | Forced 0 W | Forced 0 W |
 | **Self-use** | Grid target within the configured switching threshold | Native Solis hardware self-use | HAEO's **Tesla** signed power target |
 | **Arbitrage** | Grid target beyond the configured switching threshold | HAEO's **Leaf** signed target | HAEO's **Tesla** signed target |
@@ -45,6 +45,8 @@ Home Assistant → Settings → Devices & services → HAEO Dispatch Controller 
 
 - **Dispatch enabled** switch: OFF at startup. When disabled, the controller uses **Shadow** status to show the exact decision it would make, without writing to the inverters.
 - **Dispatch mode**: Disabled, Hold, Self-use, Solar shoulder, Arbitrage, or Error.
+- **Solis grid export target**: Positive export watts requested during Solar shoulder; unavailable outside that state. In Shadow this is a preview.
+- **Solis grid dispatch status**: Native request/release status, refresh interval and failsafe. A successful service call does not verify physical tracking.
 - **Dispatch decision reason**: Explains why the selected operating state applies.
 - **Dispatch status attributes**: Include selected mode (also in Shadow), requested Solis control, actual Self-use switch state, dispatch-enabled state and shoulder battery entry/exit thresholds. The actual switch state is feedback from HA, not proof of physical inverter execution.
 - **Dispatch status**: A concise human-readable summary including operating mode and intended power commands, any actuator clamps, or faults.
@@ -54,7 +56,7 @@ Home Assistant → Settings → Devices & services → HAEO Dispatch Controller 
 ### Status examples
 
 ```text
-Shadow | Solar shoulder | Solis auto (load balancing) | Tesla -2000 W
+Shadow | Solar shoulder | Solis grid export target 1000 W | Tesla -2000 W
 Shadow | Self-use | Solis auto | Tesla +2200 W
 Self-use | Solis auto | Tesla +2200 W
 Arbitrage | Leaf +1800 W | Tesla -1000 W
@@ -78,7 +80,7 @@ single threshold. Solar shoulder is evaluated before Hold when export meets its 
 Mode selection uses the same hysteresis in Shadow and live operation. Stopping
 dispatch or encountering an input or actuator error resets its mode memory.
 
-On entry to Self-use or Arbitrage, the controller reasserts the Fronius/Tesla requested power target even if the Home Assistant Number already displays that setpoint. It avoids repeated writes when the displayed setpoint is unchanged. A successful HA service call doesn't prove that the inverter physically applied the request; verify actual battery power during commissioning.
+On entry to Self-use, Solar shoulder or Arbitrage, the controller reasserts the Fronius/Tesla requested power target even if the Home Assistant Number already displays that setpoint. It avoids repeated writes when the displayed setpoint is unchanged. A successful HA service call doesn't prove that the inverter physically applied the request; verify actual battery power during commissioning.
 
 ## Safety and commissioning
 
@@ -108,6 +110,10 @@ Improve the HAEO load forecast: separate baseline household load from unpredicta
 
 The dispatcher infers this state from planned powers, not time of day or a solar sensor. Entry requires export greater than grid deadband plus hysteresis, a Solis battery target within +/-80 W, and a Tesla discharge target no greater than 80 W. Tesla charging is allowed and its signed HAEO setpoint is retained. Once selected, shoulder operation continues while export exceeds the grid deadband, the Solis target remains within +/-160 W and Tesla discharge is at most 160 W. These battery bands are fixed; the existing grid settings control the export band. At the defaults, entry needs over 200 W export and exit occurs at 100 W or less. Crossing a battery band re-evaluates the ordinary Hold/Self-use/Arbitrage rules.
 
-Solar shoulder uses the existing Solis Self-use switch, without forcing maximum discharge or changing export-limit registers. Solis may discharge to cover real load shortfalls or charge from actual surplus; its SoC trajectory may therefore differ from HAEO's plan. Material planned battery export retains explicit setpoints. Solis cannot cover deficits when its battery or inverter limits prevent discharge. This change does not add a HA feedback loop, alter tariffs, or modify HAEO optimization.
+Solar shoulder uses `solis_modbus.solis_dispatch` with `mode: grid_export`, HAEO's planned export magnitude as both `power_watts` and `export_limit_watts`, and `failsafe_minutes: 1`. It refreshes every 20 seconds, so the inverter's own meter loop tracks export rather than the dispatcher correcting measured grid error. It does not force maximum battery discharge. Solis battery power can change to maintain that grid target, so its SoC trajectory may differ from HAEO's plan. Material planned battery export retains explicit setpoints. Solis cannot cover deficits when its battery or inverter limits prevent discharge. This change does not add a HA feedback loop, alter tariffs, or modify HAEO optimization.
 
-The Solis command sensor is intentionally unavailable in this state because there is no numerical forced-power command. Use Dispatch mode/status/reason and the actual Self-use switch to distinguish autonomous operation from Hold or an error. In Shadow these are proposed decisions; no commands are sent. Explicit disable, invalid-plan fallback and actuator-fault handling retain their existing stop policies. No additional mappings or Solis polling changes are needed.
+The Solis battery-command sensor is intentionally unavailable in this state because no fixed battery power is commanded. Use Solis grid export target, Solis grid dispatch status and Dispatch mode/status/reason to distinguish native tracking from Hold, ordinary Self-use or an error. The legacy Self-Use switch stays ON to release legacy forced-power control and its heartbeat; ON does not mean ordinary Self-use while native dispatch is active. In Shadow these are proposed decisions; no commands are sent. Mode exits, explicit disable, invalid-plan fallback, actuator faults and integration unload request `solis_dispatch_stop` before other control. Failed releases remain visible and are retried, including while disabled; the inverter failsafe is the backup if HA or communication stops. No Solis polling changes are needed.
+
+Native dispatch-capable firmware and the Solis integration service are required. Unsupported firmware is an Error with stop handling, not a silent fallback to ordinary Self-use. A single Solis controller can use the same automatic service selection as the successful manual test. With multiple Solis controllers, set **Solis native dispatch host** and **Modbus ID** in Configure to address the intended inverter; ambiguous service selection is rejected by the Solis integration. Keep other automations and manual native dispatch from competing with this controller. Stop dispatch before manual tests.
+
+This replaces v0.2.13's ordinary Self-use implementation, which could divert saleable solar into battery charging. Actual export can still be limited by the inverter, battery, meter and site limits; compare measured grid power with the requested target.

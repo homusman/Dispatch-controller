@@ -60,6 +60,8 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def service_call(self, domain, service, data, blocking):
         self.calls.append((domain, service, dict(data)))
+        if domain == "solis_modbus":
+            return
         entity_id = data["entity_id"]
         self.states.values[entity_id].state = (
             str(data["value"]) if domain == "number" else "on" if service == "turn_on" else "off"
@@ -221,3 +223,15 @@ class SettingsTests(unittest.TestCase):
         numeric = [field for field in fields if field["name"] in ("grid_deadband_w", "grid_hysteresis_w")]
         self.assertEqual(len(numeric), 2)
         self.assertTrue(all(field["selector"]["number"]["unit_of_measurement"] == "W" for field in numeric))
+
+
+    def test_native_dispatch_address_defaults_and_validation(self):
+        result = flow.schema()(self.valid_input())
+        self.assertEqual(result['solis_dispatch_host'], '')
+        self.assertEqual(result['solis_dispatch_slave'], 1)
+        result = flow.schema()({**self.valid_input(), 'solis_dispatch_host': '192.0.2.1', 'solis_dispatch_slave': 2})
+        self.assertEqual(result['solis_dispatch_host'], '192.0.2.1')
+        self.assertEqual(result['solis_dispatch_slave'], 2)
+        for invalid in (0, 248):
+            with self.assertRaises(Exception):
+                flow.schema()({**self.valid_input(), 'solis_dispatch_slave': invalid})

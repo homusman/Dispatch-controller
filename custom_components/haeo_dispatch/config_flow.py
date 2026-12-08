@@ -27,6 +27,8 @@ def schema(values=None):
         vol.Required("grid_positive_import", default=values.get("grid_positive_import", True)): bool,
         vol.Required("leaf_positive_discharge", default=values.get("leaf_positive_discharge", True)): bool,
         vol.Required("tesla_positive_discharge", default=values.get("tesla_positive_discharge", True)): bool,
+        vol.Optional("solis_dispatch_host", default=values.get("solis_dispatch_host", "")): str,
+        vol.Optional("solis_dispatch_slave", default=values.get("solis_dispatch_slave", 1)): vol.All(vol.Coerce(int), vol.Range(min=1, max=247)),
         vol.Required("fallback_mode", default=values.get("fallback_mode", "hold")): vol.In(["hold", "self_use"]),
         vol.Required("grid_deadband_w", default=values.get("grid_deadband_w", DEFAULT_GRID_DEADBAND_W)): selector.NumberSelector(
             selector.NumberSelectorConfig(min=0, step="any", mode=selector.NumberSelectorMode.BOX, unit_of_measurement="W")

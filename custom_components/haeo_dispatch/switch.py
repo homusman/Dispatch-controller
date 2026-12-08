@@ -18,10 +18,4 @@ class EnableDispatch(DispatchEntity, SwitchEntity):
         await self.coordinator.tick()
 
     async def async_turn_off(self, **kwargs):
-        self.coordinator.enabled = False
-        self.coordinator.mode = "Disabled"
-        # Explicit disable means stop the last forced dispatch rather than
-        # silently leaving a persistent Fronius discharge command active.
-        self.coordinator._safe_stop_attempted = False
-        await self.coordinator._safe_stop("Dispatch disabled by user")
-        self.coordinator.update()
+        await self.coordinator.disable()

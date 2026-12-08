@@ -6,6 +6,8 @@ from .mode import BATTERY_TOLERANCE_W, SHOULDER_BATTERY_EXIT_W
 SENSORS = (
     ("mode", "Dispatch mode", None),
     ("status", "Dispatch status", None),
+    ("solis_grid_export_target_w", "Solis grid export target", "W"),
+    ("solis_grid_dispatch_status", "Solis grid dispatch status", None),
     ("decision_reason", "Dispatch decision reason", None),
     ("grid_target_w", "HAEO grid target", "W"),
     ("grid_actual_w", "Measured grid power", "W"),
@@ -37,7 +39,9 @@ class DispatchSensor(DispatchEntity, SensorEntity):
         switch = self.coordinator.hass.states.get(self.coordinator.config["leaf_switch"])
         if selected is None:
             control = "No current plan decision; see status"
-        elif selected in ("Self-use", "Solar shoulder"):
+        elif selected == "Solar shoulder":
+            control = "Native grid-export tracking"
+        elif selected == "Self-use":
             control = "Hardware Self-use"
         else:
             control = "Forced battery power"
@@ -45,6 +49,8 @@ class DispatchSensor(DispatchEntity, SensorEntity):
             "selected_mode": self.coordinator._selected_mode,
             "decision_reason": self.coordinator.decision_reason,
             "solis_control_request": control,
+            "native_grid_dispatch_pending_or_active": self.coordinator.solis_grid_dispatch_active,
+            "native_grid_dispatch_status": self.coordinator.solis_grid_dispatch_status,
             "dispatch_enabled": self.coordinator.enabled,
             "solis_self_use_switch": switch.state if switch else "missing",
             "shoulder_battery_entry_w": BATTERY_TOLERANCE_W,
