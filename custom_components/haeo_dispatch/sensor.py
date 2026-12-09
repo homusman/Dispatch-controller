@@ -15,6 +15,7 @@ SENSORS = (
     ("leaf_plan_w", "HAEO Leaf power", "W"),
     ("tesla_plan_w", "HAEO Tesla power", "W"),
     ("leaf_command_w", "Solis command", "W"),
+    ("tesla_adjusted_target_w", "Fronius adjusted target", "W"),
     ("tesla_command_w", "Fronius command", "W"),
 
 )
@@ -51,6 +52,8 @@ class DispatchSensor(DispatchEntity, SensorEntity):
             "solis_control_request": control,
             "native_grid_dispatch_pending_or_active": self.coordinator.solis_grid_dispatch_active,
             "native_grid_dispatch_status": self.coordinator.solis_grid_dispatch_status,
+            "fronius_power_efficiency": self.coordinator.tesla_power_efficiency,
+            "fronius_adjusted_target_w": self.coordinator.tesla_adjusted_target_w,
             "dispatch_enabled": self.coordinator.enabled,
             "solis_self_use_switch": switch.state if switch else "missing",
             "shoulder_battery_entry_w": BATTERY_TOLERANCE_W,

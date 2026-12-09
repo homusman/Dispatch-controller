@@ -18,6 +18,7 @@ def module(name):
     return result
 
 mode, const = module("mode"), module("const")
+scaling = module("power_scaling")
 # Only replace HA imports/event registration; execute production coordinator methods unchanged.
 source = ast.parse((ROOT / "coordinator.py").read_text(encoding="utf-8"))
 source.body = [node for node in source.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))]
@@ -26,6 +27,7 @@ namespace = dict(asyncio=asyncio, datetime=datetime, timedelta=timedelta, timezo
                  ServiceValidationError=type("ServiceValidationError", (ValueError,), {}),
                  _LOGGER=logging.getLogger(__name__), TICK_SECONDS=20, PLAN_MAX_AGE_SECONDS=900,
                  TELEMETRY_FIELDS=const.TELEMETRY_FIELDS,
+                 convert_power=scaling.convert_power, DEFAULT_MULTIPLIER=scaling.DEFAULT_MULTIPLIER,
                  DEFAULT_GRID_DEADBAND_W=mode.DEFAULT_GRID_DEADBAND_W,
                  DEFAULT_GRID_HYSTERESIS_W=mode.DEFAULT_GRID_HYSTERESIS_W,
                  nonnegative_watts=mode.nonnegative_watts, select_mode=mode.select_mode)
@@ -234,3 +236,31 @@ class ShoulderDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.controller.mode,'Error')
         self.assertFalse(self.controller.solis_grid_dispatch_active)
         self.assertEqual(self.values['switch.tesla'].state,'on')
+
+
+    async def test_fronius_factors_apply_once_before_clamp_in_shadow_and_live(self):
+        self.controller.tesla_power_efficiency=0.95
+        self.values['sensor.tesla_plan']=state(-4,unit_of_measurement='kW')
+        await self.controller.tick()
+        self.assertEqual(self.controller.tesla_command_w,-4210)
+        self.assertEqual(self.controller.tesla_adjusted_target_w,-4000/0.95)
+        self.assertEqual(self.controller.tesla_plan_w,-4000)
+        self.assertEqual(self.calls,[])
+        self.controller.enabled=True
+        await self.controller.tick()
+        self.assertEqual(self.values['number.tesla'].state,'-4210')
+        self.assertEqual(self.controller.solis_grid_export_target_w,1000)
+        self.values['sensor.tesla_plan']=state(4,unit_of_measurement='kW')
+        await self.controller.tick()
+        self.assertEqual(self.values['number.tesla'].state,'3800')
+        self.controller.tesla_power_efficiency=0.5
+        self.values['sensor.tesla_plan']=state(-4,unit_of_measurement='kW')
+        await self.controller.tick()
+        self.assertEqual(self.controller.tesla_adjusted_target_w,-8000)
+        self.assertEqual(self.controller.tesla_command_w,-5000)
+        self.assertIn('clipped',self.controller.tesla_limit_reason)
+        self.assertEqual(self.controller._limits('leaf',4000),4000)
+        self.values['sensor.grid_plan']=state(0,unit_of_measurement='kW')
+        self.values['sensor.tesla_plan']=state(0,unit_of_measurement='kW')
+        await self.controller.tick()
+        self.assertEqual(self.controller.tesla_command_w,0)

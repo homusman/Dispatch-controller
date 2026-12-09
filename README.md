@@ -117,3 +117,15 @@ The Solis battery-command sensor is intentionally unavailable in this state beca
 Native dispatch-capable firmware and the Solis integration service are required. Unsupported firmware is an Error with stop handling, not a silent fallback to ordinary Self-use. A single Solis controller can use the same automatic service selection as the successful manual test. With multiple Solis controllers, set **Solis native dispatch host** and **Modbus ID** in Configure to address the intended inverter; ambiguous service selection is rejected by the Solis integration. Keep other automations and manual native dispatch from competing with this controller. Stop dispatch before manual tests.
 
 This replaces v0.2.13's ordinary Self-use implementation, which could divert saleable solar into battery charging. Actual export can still be limited by the inverter, battery, meter and site limits; compare measured grid power with the requested target.
+
+
+## Fronius AC/DC command efficiency
+
+The dispatch device exposes **Fronius AC/DC efficiency**, a persistent Number control. Enter a fraction from 0.5 to 1.0 (step 0.001); the default is 1.0. At 0.95:
+
+- Discharge: AC command = positive HAEO DC target multiplied by 0.95. A +4000 W DC target requests +3800 W AC.
+- Charge: AC command = negative HAEO DC target divided by 0.95. A -4000 W DC target requests approximately -4210 W AC after command rounding.
+
+Conversion happens once before Fronius actuator bounds and 10 W rounding. Hold/stop stays zero. Solis commands, native grid-export targets, HAEO plan sensors and mode selection are unchanged. This is a constant power-conversion approximation; retain 1.0 if the target is already on the actuator's AC basis.
+
+The value restores after restart/reload. Changing it refreshes Shadow predictions or reconciles live commands without reloading the integration. **Fronius adjusted target** shows the converted target before bounds/rounding; **Fronius command** shows the bounded rounded request. Dispatch status includes the original DC target and the multiplication/division when efficiency differs from 1.0. HAEO Tesla power remains the original plan value. Physical execution is still verified through measured sensors, not a service-call acknowledgement.

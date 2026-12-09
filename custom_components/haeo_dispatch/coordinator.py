@@ -16,6 +16,7 @@ from .mode import (
     select_mode,
 )
 from .const import TELEMETRY_FIELDS
+from .power_scaling import convert_power, DEFAULT_MULTIPLIER
 
 _LOGGER = logging.getLogger(__name__)
 TICK_SECONDS = 20
@@ -60,6 +61,8 @@ class DispatchCoordinator:
         self.tesla_write_status = "No command sent"
         self.tesla_write_time = None
         self.tesla_effective_target_w = None
+        self.tesla_adjusted_target_w = None
+        self.tesla_power_efficiency = DEFAULT_MULTIPLIER
         self.tesla_limit_reason = "Not evaluated"
         self.leaf_limit_reason = "Not evaluated"
         self.tesla_actuator_w = None
@@ -226,6 +229,9 @@ class DispatchCoordinator:
         if not (math.isfinite(low) and math.isfinite(high) and low <= high):
             raise ValueError(f"{which} invalid actuator range [{low}, {high}]")
         requested = float(target)
+        if which == "tesla":
+            requested = convert_power(requested, self.tesla_power_efficiency)
+            self.tesla_adjusted_target_w = requested
         clipped = clamp(requested, low, high)
         # Round to 10 W only when this doesn't violate device constraints.
         rounded = round(clipped / 10) * 10
@@ -251,6 +257,7 @@ class DispatchCoordinator:
             self.leaf_limit_reason = "None"
             self.tesla_limit_reason = "None"
             self.tesla_effective_target_w = 0
+            self.tesla_adjusted_target_w = 0
             return "Hold | Leaf 0 W | Tesla 0 W"
         if mode in ("Self-use", "Solar shoulder"):
             parts = [mode, f"Solis grid export target {self.solis_grid_export_target_w} W" if mode == "Solar shoulder" else "Solis auto"]
@@ -261,6 +268,9 @@ class DispatchCoordinator:
             parts.append(f"Leaf {leaf_target:+.0f} W")
         tesla_target = self._limits("tesla", tesla)
         parts.append(f"Tesla {tesla_target:+.0f} W")
+        if self.tesla_power_efficiency != 1.0:
+            operation = "x" if tesla >= 0 else "/"
+            parts.append(f"Tesla HAEO {tesla:+.0f} W {operation} {self.tesla_power_efficiency:g}")
         if mode == "Arbitrage" and self.leaf_limit_reason != "None":
             parts.append(
                 f"CLAMP Leaf {leaf:+.0f}→{leaf_target:+.0f} W"
@@ -417,6 +427,7 @@ class DispatchCoordinator:
         """
         self._selected_mode = None
         self.solis_grid_export_target_w = None
+        self.tesla_adjusted_target_w = 0
         pending = []
         try:
             await self._stop_grid_dispatch()

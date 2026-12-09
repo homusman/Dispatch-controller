@@ -6,7 +6,7 @@ from homeassistant.const import Platform
 from .const import DOMAIN
 from .coordinator import DispatchCoordinator
 
-PLATFORMS = [Platform.SWITCH, Platform.SENSOR]
+PLATFORMS = [Platform.SWITCH, Platform.SENSOR, Platform.NUMBER]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = DispatchCoordinator(hass, entry)
@@ -26,3 +26,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # ConfigEntry owns callbacks registered through async_on_unload;
     # Home Assistant clears them on unload. No manual cleanup API exists.
     return result
+

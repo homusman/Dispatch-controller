@@ -6,6 +6,9 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+import asyncio
+from unittest.mock import AsyncMock, Mock, patch
+from homeassistant.components.number import RestoreNumber
 
 from homeassistant.helpers import config_validation as cv
 import voluptuous_serialize
@@ -235,3 +238,39 @@ class SettingsTests(unittest.TestCase):
         for invalid in (0, 248):
             with self.assertRaises(Exception):
                 flow.schema()({**self.valid_input(), 'solis_dispatch_slave': invalid})
+
+
+class EfficiencyEntityTests(unittest.IsolatedAsyncioTestCase):
+    def coordinator(self):
+        return SimpleNamespace(unique_prefix='test', add_listener=lambda entity: None,
+                               tesla_power_efficiency=1.0, _running=asyncio.Lock(), tick=AsyncMock())
+
+    async def test_restore_number_roundtrip_and_immediate_reconcile(self):
+        number = importlib.import_module('dispatch_under_test.number')
+        coordinator = self.coordinator()
+        entity = number.FroniusMultiplier(coordinator,'tesla_power_efficiency','Fronius AC/DC efficiency')
+        self.assertEqual(entity.native_value,1.0)
+        entity.async_write_ha_state=Mock()
+        await entity.async_set_native_value(0.95)
+        self.assertEqual(entity.native_value,0.95)
+        coordinator.tick.assert_awaited_once()
+        stored=entity.extra_restore_state_data
+        self.assertEqual(stored.native_value,0.95)
+        new_coordinator=self.coordinator()
+        restored=number.FroniusMultiplier(new_coordinator,'tesla_power_efficiency','Fronius AC/DC efficiency')
+        with patch.object(RestoreNumber,'async_added_to_hass',new=AsyncMock()), patch.object(restored,'async_get_last_number_data',new=AsyncMock(return_value=stored)):
+            await restored.async_added_to_hass()
+        self.assertEqual(restored.native_value,0.95)
+        new_coordinator.tick.assert_not_awaited()
+
+    async def test_invalid_restore_uses_identity_and_invalid_control_is_rejected(self):
+        number=importlib.import_module('dispatch_under_test.number')
+        coordinator=self.coordinator()
+        entity=number.FroniusMultiplier(coordinator,'tesla_power_efficiency','Fronius AC/DC efficiency')
+        with patch.object(RestoreNumber,'async_added_to_hass',new=AsyncMock()), patch.object(entity,'async_get_last_number_data',new=AsyncMock(return_value=SimpleNamespace(native_value=float('nan')))):
+            await entity.async_added_to_hass()
+        self.assertEqual(entity.native_value,1.0)
+        for value in (0,1.1,-0.95,float('nan')):
+            with self.assertRaises(ValueError):
+                await entity.async_set_native_value(value)
+        coordinator.tick.assert_not_awaited()
