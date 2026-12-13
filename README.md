@@ -32,7 +32,7 @@ Example HAEO sensor IDs (assuming the elements are named Grid, Leaf and Tesla): 
 
 ## Editing configuration
 
-Home Assistant → Settings → Devices & services → HAEO Dispatch Controller → **Configure**. The options flow lets you change all sensor mappings, sign conventions and actuator entities after installation. Settings changes reload the integration in shadow mode; **Dispatch enabled** must be turned on again explicitly. Do not confuse the hub/device screen with the integration entry's Configure button.
+Home Assistant → Settings → Devices & services → HAEO Dispatch Controller → **Configure**. The options flow lets you change all sensor mappings, sign conventions and actuator entities after installation. Settings changes reload the integration and restore the saved **Dispatch enabled** choice. If it was On, normal plan validation and dispatch resume. Do not confuse the hub/device screen with the integration entry's Configure button.
 
 ## v0.2.5 reload and mode-state fixes
 
@@ -43,7 +43,7 @@ Home Assistant → Settings → Devices & services → HAEO Dispatch Controller 
 
 ## Controls and diagnostics
 
-- **Dispatch enabled** switch: OFF at startup. When disabled, the controller uses **Shadow** status to show the exact decision it would make, without writing to the inverters.
+- **Dispatch enabled** switch: restores its saved operator choice; new installations start OFF. When disabled, the controller uses **Shadow** status to show the exact decision it would make, without writing to the inverters.
 - **Dispatch mode**: Disabled, Hold, Self-use, Solar shoulder, Arbitrage, or Error.
 - **Solis grid export target**: Positive export watts requested during Solar shoulder; unavailable outside that state. In Shadow this is a preview.
 - **Solis grid dispatch status**: Native request/release status, refresh interval and failsafe. A successful service call does not verify physical tracking.
@@ -91,7 +91,7 @@ This is experimental software, not an export limiter or a BMS safety controller.
 - Confirm small power requests and all three mode transitions under observation. **Setpoint changes are no longer rate-limited by this dispatcher**; inverter/BMS hardware must enforce safe electrical limits.
 - Dispatch values are clamped only to the Number actuator's exposed min/max. **No SoC interlocks are enforced here**: battery/inverter firmware must prevent unsafe charging or discharging and may allow 0%/99.9% recalibration. Configure battery operating reserves in HAEO or physical battery controls as appropriate.
 - If an input becomes unavailable or a HAEO plan has not reported for over 15 minutes, the controller requests zero-power hold while enabled. Check actual inverter state: network/service errors may prevent these requests.
-- Explicitly switching dispatch OFF requests zero-power hold on both batteries. Starting/restarting Home Assistant leaves dispatch OFF **without** transmitting a new inverter command.
+- Explicitly switching dispatch OFF requests zero-power hold on both batteries. Starting/restarting Home Assistant restores the saved enabled choice. A saved On resumes through normal plan checks; a new installation or unknown prior state remains OFF.
 - Measured battery/grid power inputs remain available for diagnostics and sanity checks, but the dispatcher does not use their power errors to tune commands.
 
 ## Faster HAEO updates
@@ -132,4 +132,4 @@ The value restores after restart/reload. Changing it refreshes Shadow prediction
 
 ## Restart behaviour
 
-Explicit Dispatch enabled choices persist across Core restart and integration reload. The first upgrade imports the previous switch state; new installations and unknown prior states stay off. Shutdown safety writes do not erase a saved On choice. Valid/fresh plan and actuator checks still apply before commanding equipment.
+Explicit Dispatch enabled choices persist across Core restart and integration reload. The first upgrade imports the previous switch state if Home Assistant has retained it; new installations and unknown prior states stay off. Confirm the switch and enable it once after upgrading if no previous state can be recovered. Shutdown safety writes do not erase a saved On choice. Valid/fresh plan and actuator checks still apply before commanding equipment.
