@@ -10,6 +10,7 @@ PLATFORMS = [Platform.SWITCH, Platform.SENSOR, Platform.NUMBER]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = DispatchCoordinator(hass, entry)
+    await coordinator.async_load_enabled()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

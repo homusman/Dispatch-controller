@@ -7,6 +7,7 @@ import logging
 import math
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.event import async_track_time_interval, async_track_state_change_event
 from datetime import timedelta
 from .mode import (
@@ -43,7 +44,10 @@ class DispatchCoordinator:
             self.config.get("grid_hysteresis_w", DEFAULT_GRID_HYSTERESIS_W)
         )
         self._selected_mode = None
-        self.enabled = False  # An explicit action is required before any writes.
+        self.enabled = False
+        self._enabled_store = None
+        self._enabled_restored = False
+        self._logged_fault = None
         self.mode = "Disabled"
         self.status = "Observation only; dispatch disabled"
         self.grid_target_w = None
@@ -97,6 +101,38 @@ class DispatchCoordinator:
             if entity.hass is not None:
                 entity.async_write_ha_state()
 
+    async def async_load_enabled(self):
+        """Restore explicit operator intent before startup is allowed to dispatch."""
+        self._enabled_store = Store(self.hass, 1, f"haeo_dispatch.enabled.{self.entry.entry_id}")
+        data = await self._enabled_store.async_load()
+        if isinstance(data, dict) and type(data.get("enabled")) is bool:
+            self.enabled = data["enabled"]
+            self._enabled_restored = True
+            _LOGGER.info("Restored dispatch enabled state: %s", self.enabled)
+
+    async def async_restore_switch(self, previous):
+        """Migrate the existing switch state once; unknown/new installs stay off."""
+        if not self._enabled_restored:
+            self.enabled = previous is not None and previous.state == "on"
+            await self._save_enabled()
+            self._enabled_restored = True
+            _LOGGER.info("Initial dispatch enabled state: %s (previous switch: %s)",
+                         self.enabled, previous.state if previous else "no prior state")
+
+    async def _save_enabled(self):
+        if self._enabled_store is not None:
+            await self._enabled_store.async_save({"enabled": self.enabled})
+
+    async def enable(self):
+        self.enabled = True
+        try:
+            await self._save_enabled()
+        except Exception:
+            self.enabled = False
+            raise
+        _LOGGER.info("Dispatch enabled by operator")
+        await self.tick()
+
     async def start(self):
         await self.tick()
         self._unsub = async_track_time_interval(
@@ -123,10 +159,14 @@ class DispatchCoordinator:
 
     async def disable(self):
         self.enabled = False
-        async with self._running:
-            self.mode = "Disabled"
-            await self._safe_stop("Dispatch disabled by user")
-            self.update()
+        try:
+            await self._save_enabled()
+        finally:
+            _LOGGER.info("Dispatch disabled by operator")
+            async with self._running:
+                self.mode = "Disabled"
+                await self._safe_stop("Dispatch disabled by user")
+                self.update()
 
     @callback
     def _on_switch_changed(self, _event):
@@ -510,6 +550,11 @@ class DispatchCoordinator:
                if pending else " | both switches report ON")
         )
 
+    def _clear_fault(self):
+        if self._logged_fault is not None:
+            _LOGGER.info("Dispatch recovered")
+            self._logged_fault = None
+
     async def tick(self, _now=None):
         if self._running.locked():
             return
@@ -536,6 +581,7 @@ class DispatchCoordinator:
                     )
                     self.status = f"Shadow | {summary}{self._switch_summary(proposed)}{self._telemetry_summary()}"
                     self._current_mode = None
+                    self._clear_fault()
                     return
 
                 if proposed != "Solar shoulder":
@@ -566,6 +612,7 @@ class DispatchCoordinator:
                 if proposed != "Hold":
                     self.status = summary + self._switch_summary(proposed)
                 self.status += self._telemetry_summary()
+                self._clear_fault()
             except Exception as exc:
                 self.decision_reason = ("Dispatch error: " + str(exc))[:255]
                 self.last_fault = {
@@ -574,7 +621,10 @@ class DispatchCoordinator:
                     "kind": "plan_input" if isinstance(exc, PlanInputError) else "dispatch",
                 }
                 self._selected_mode = None
-                _LOGGER.warning("HAEO dispatch tick failed: %s", exc)
+                fault = (type(exc).__name__, str(exc))
+                if fault != self._logged_fault:
+                    _LOGGER.warning("HAEO dispatch tick failed: %s", exc)
+                    self._logged_fault = fault
                 self.mode = "Error"
                 self.status = f"Error | {exc}"
                 if self.enabled:

@@ -129,3 +129,7 @@ The dispatch device exposes **Fronius AC/DC efficiency**, a persistent Number co
 Conversion happens once before Fronius actuator bounds and 10 W rounding. Hold/stop stays zero. Solis commands, native grid-export targets, HAEO plan sensors and mode selection are unchanged. This is a constant power-conversion approximation; retain 1.0 if the target is already on the actuator's AC basis.
 
 The value restores after restart/reload. Changing it refreshes Shadow predictions or reconciles live commands without reloading the integration. **Fronius adjusted target** shows the converted target before bounds/rounding; **Fronius command** shows the bounded rounded request. Dispatch status includes the original DC target and the multiplication/division when efficiency differs from 1.0. HAEO Tesla power remains the original plan value. Physical execution is still verified through measured sensors, not a service-call acknowledgement.
+
+## Restart behaviour
+
+Explicit Dispatch enabled choices persist across Core restart and integration reload. The first upgrade imports the previous switch state; new installations and unknown prior states stay off. Shutdown safety writes do not erase a saved On choice. Valid/fresh plan and actuator checks still apply before commanding equipment.

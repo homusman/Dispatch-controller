@@ -274,3 +274,98 @@ class EfficiencyEntityTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await entity.async_set_native_value(value)
         coordinator.tick.assert_not_awaited()
+
+
+class EnabledPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    setUp = DispatchTests.setUp
+    service_call = DispatchTests.service_call
+    grid = DispatchTests.grid
+
+    async def test_saved_on_off_and_no_history_migration(self):
+        store = SimpleNamespace(async_load=AsyncMock(return_value={"enabled": True}), async_save=AsyncMock())
+        self.entry.entry_id = "test_entry"
+        with patch("dispatch_under_test.coordinator.Store", return_value=store):
+            await self.controller.async_load_enabled()
+        self.assertTrue(self.controller.enabled)
+        await self.controller.async_restore_switch(state("off"))
+        self.assertTrue(self.controller.enabled)
+        self.controller.tick = AsyncMock()
+        await self.controller.disable()
+        store.async_save.assert_awaited_with({"enabled": False})
+        await self.controller.enable()
+        store.async_save.assert_awaited_with({"enabled": True})
+        self.controller.tick.assert_awaited_once()
+        self.assertTrue(self.controller.enabled)
+
+    async def test_upgrade_uses_previous_switch_but_new_install_and_explicit_off_stay_off(self):
+        for prior, expected in (("on", True), ("off", False), ("unavailable", False), (None, False)):
+            controller = DispatchCoordinator(self.hass, self.entry)
+            controller._enabled_store = SimpleNamespace(async_save=AsyncMock())
+            await controller.async_restore_switch(state(prior) if prior else None)
+            self.assertEqual(controller.enabled, expected)
+            controller._enabled_store.async_save.assert_awaited_with({"enabled": expected})
+
+    async def test_persistence_failure_never_enables_or_writes(self):
+        self.controller._enabled_store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("storage failed")))
+        self.controller.tick = AsyncMock()
+        with self.assertRaises(OSError):
+            await self.controller.enable()
+        self.assertFalse(self.controller.enabled)
+        self.controller.tick.assert_not_awaited()
+        self.assertEqual(self.calls, [])
+
+    async def test_unload_safe_stop_does_not_overwrite_saved_operator_intent(self):
+        self.controller.enabled = True
+        self.controller._enabled_store = SimpleNamespace(async_save=AsyncMock())
+        self.controller.solis_grid_dispatch_active = True
+        self.controller._safe_stop = AsyncMock()
+        await self.controller.stop()
+        self.controller._enabled_store.async_save.assert_not_awaited()
+        self.controller._safe_stop.assert_awaited_once()
+
+    async def test_unchanged_fault_logs_once_and_recovery_rearms_warning(self):
+        self.states.values["sensor.grid_plan"].state = "unavailable"
+        with patch("dispatch_under_test.coordinator._LOGGER") as logger:
+            await self.controller.tick()
+            await self.controller.tick()
+            self.assertEqual(logger.warning.call_count, 1)
+            self.grid(0)
+            await self.controller.tick()
+            logger.info.assert_called_with("Dispatch recovered")
+            self.states.values["sensor.grid_plan"].state = "unavailable"
+            await self.controller.tick()
+            self.assertEqual(logger.warning.call_count, 2)
+
+    async def test_disable_storage_failure_still_stops_hardware(self):
+        self.controller.enabled = True
+        self.controller._enabled_store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("storage failed")))
+        self.controller._safe_stop = AsyncMock()
+        with self.assertRaises(OSError):
+            await self.controller.disable()
+        self.assertFalse(self.controller.enabled)
+        self.controller._safe_stop.assert_awaited_once()
+
+    async def test_switch_addition_restores_before_any_dispatch_tick(self):
+        from homeassistant.helpers.restore_state import RestoreEntity
+        module = importlib.import_module("dispatch_under_test.switch")
+        self.entry.entry_id = "test_entry"
+        entity = module.EnableDispatch(self.controller)
+        self.controller.tick = AsyncMock()
+        with patch.object(RestoreEntity, "async_added_to_hass", new=AsyncMock()), \
+             patch.object(entity, "async_get_last_state", new=AsyncMock(return_value=state("on"))):
+            await entity.async_added_to_hass()
+        self.assertTrue(entity.is_on)
+        self.controller.tick.assert_not_awaited()
+
+    async def test_persistent_actuator_fault_does_not_report_false_recovery(self):
+        self.controller.enabled = True
+        self.controller._dispatch = AsyncMock(side_effect=RuntimeError("write failed"))
+        self.controller._safe_stop = AsyncMock()
+        with patch("dispatch_under_test.coordinator._LOGGER") as logger:
+            await self.controller.tick()
+            await self.controller.tick()
+            self.assertEqual(logger.warning.call_count, 1)
+            logger.info.assert_not_called()
+            self.controller._dispatch = AsyncMock()
+            await self.controller.tick()
+            logger.info.assert_called_once_with("Dispatch recovered")

@@ -80,6 +80,6 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "v${{ steps.version.outputs.version }}" \
             --notes-file docs/release-notes.md \
-            --generate-notes \
+            --notes-file docs/release-notes.md \
             --latest
 

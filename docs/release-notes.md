@@ -1,9 +1,7 @@
-# HAEO Dispatch Controller - persistent Fronius AC/DC efficiency
+# HAEO Dispatch Controller — restore operator enabled state
 
-Adds **Fronius AC/DC efficiency**, a Number control on the dispatch device. Default 1.0; range 0.5-1.0 with 0.001 steps. The single factor multiplies discharge targets and divides charge targets, converting HAEO DC battery power to the Fronius AC command basis.
+Persists explicit enable/disable choices independently of Recorder and restores them before dispatch starts after restart or integration reload. On the first upgrade it migrates the existing HA switch state; a new install, unavailable prior state or saved Off stays disabled. Runtime input/actuator safety checks and fallbacks still apply. Shutdown safe-stop does not overwrite the operator’s saved On intent. Storage failure prevents enabling.
 
-At 0.95, +4000 W DC discharge requests +3800 W AC; -4000 W DC charge requests approximately -4210 W AC. Conversion precedes actuator clipping and rounding; zero Hold/stop stays zero. Solis commands, grid-export targets, original HAEO values and mode selection are unchanged.
+Logs enable/disable, restoration, fault changes and recovery. Repeated identical input faults no longer flood the log every 20 seconds; the fault remains visible in diagnostic state and fallback handling still runs each tick.
 
-The setting restores after restart/reload and updates Shadow/live commands when edited. New **Fronius adjusted target** sensor shows the conversion before bounds, with original/converted/command diagnostics in Dispatch status. No external entity mapping is required.
-
-Update through HACS and restart Home Assistant. Inspect Shadow mode before enabling dispatch. Tests cover both conversion directions, clipping, persistence, invalid values and existing dispatch/failsafe behavior; no production commands were sent during development.
+Update through HACS and restart Core. Confirm the Dispatch enabled switch after the first upgrade. No production installation is performed automatically.
