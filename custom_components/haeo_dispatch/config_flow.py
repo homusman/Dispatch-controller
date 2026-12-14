@@ -1,6 +1,8 @@
 """Config flow for HAEO Dispatch Controller."""
 from __future__ import annotations
 import voluptuous as vol
+import uuid
+import math
 from homeassistant import config_entries
 from homeassistant.helpers import selector
 from .const import DOMAIN, TELEMETRY_FIELDS
@@ -45,6 +47,51 @@ def schema(values=None):
     return vol.Schema(fields)
 
 
+EV_FIELDS = {
+    "request_entity": ["select"], "plan_entity": ["sensor"], "plugged_entity": ["binary_sensor"],
+    "soc_entity": ["sensor"], "ceiling_entity": ["number", "sensor"], "limit_number": ["number"],
+    "charge_switch": ["switch"], "start_button": ["button"], "stop_button": ["button"],
+    "charging_state": ["binary_sensor"], "power_entity": ["sensor"],
+}
+
+
+def ev_schema(values=None):
+    values = values or {}
+    fields = {vol.Required("name", default=values.get("name", "EV charging")): str}
+    for key, domains in EV_FIELDS.items():
+        fields[vol.Optional(key, description={"suggested_value": values.get(key)})] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=domains))
+    for key, default, minimum, maximum in (
+        ("max_power_kw", 7.0, 0.1, 50), ("voltage", 230, 100, 300),
+        ("min_current_a", 6, 1, 32), ("max_current_a", 32, 1, 100),
+        ("fallback_ceiling_soc", 80, 0, 100), ("soc_max_age_minutes", 60, 1, 1440),
+    ):
+        fields[vol.Required(key, default=values.get(key, default))] = vol.All(vol.Coerce(float), vol.Range(min=minimum, max=maximum))
+    fields[vol.Required("phases", default=values.get("phases", 1))] = vol.In([1, 3])
+    fields[vol.Required("plan_positive_charge", default=values.get("plan_positive_charge", True))] = bool
+    fields[vol.Required("deadline_protection", default=values.get("deadline_protection", True))] = bool
+    return vol.Schema(fields)
+
+
+def validate_ev(values):
+    if any(not math.isfinite(float(values[key])) for key in ("max_power_kw", "voltage", "min_current_a", "max_current_a", "fallback_ceiling_soc", "soc_max_age_minutes")):
+        return {"base": "invalid_ev_limits"}
+    if values["min_current_a"] > values["max_current_a"]:
+        return {"base": "invalid_ev_limits"}
+    return {}
+
+
+def ev_binding_conflict(hass, values, exclude=None):
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == exclude or entry.data.get("controller_type") != "ev":
+            continue
+        other = {**entry.data, **entry.options}
+        if any(values.get(key) and values.get(key) == other.get(key) for key in
+               ("request_entity", "charge_switch", "limit_number", "start_button", "stop_button")):
+            return {"base": "ev_already_bound"}
+    return {}
+
+
 def validate_grid_settings(values):
     """Validate grid thresholds before saving setup or options."""
     errors = {}
@@ -63,6 +110,20 @@ class HAEOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
+        if user_input is None:
+            return self.async_show_menu(step_id="user", menu_options=["battery", "ev"])
+        return await self.async_step_battery(user_input)
+
+    async def async_step_ev(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            errors = validate_ev(user_input) or ev_binding_conflict(self.hass, user_input)
+            if not errors:
+                await self.async_set_unique_id("ev_" + uuid.uuid4().hex)
+                return self.async_create_entry(title=user_input["name"], data={**user_input, "controller_type": "ev"})
+        return self.async_show_form(step_id="ev", data_schema=ev_schema(user_input), errors=errors)
+
+    async def async_step_battery(self, user_input=None):
         errors = {}
         if user_input is not None:
             errors = validate_grid_settings(user_input)
@@ -72,7 +133,7 @@ class HAEOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=user_input["name"], data=user_input
                 )
-        return self.async_show_form(step_id="user", data_schema=schema(user_input), errors=errors)
+        return self.async_show_form(step_id="battery", data_schema=schema(user_input), errors=errors)
 
     @staticmethod
     def async_get_options_flow(config_entry):
@@ -83,6 +144,8 @@ class HAEOOptionsFlow(config_entries.OptionsFlow):
     """Allow editing sensors, signs and actuators without removing hub."""
 
     async def async_step_init(self, user_input=None):
+        if self.config_entry.data.get("controller_type") == "ev":
+            return await self.async_step_ev(user_input)
         errors = {}
         if user_input is not None:
             errors = validate_grid_settings(user_input)
@@ -95,3 +158,12 @@ class HAEOOptionsFlow(config_entries.OptionsFlow):
             step_id="init", data_schema=schema(current), errors=errors,
         )
 
+
+    async def async_step_ev(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            errors = validate_ev(user_input) or ev_binding_conflict(self.hass, user_input, self.config_entry.entry_id)
+            if not errors:
+                return self.async_create_entry(title="", data={**user_input, **{key: user_input.get(key) for key in EV_FIELDS}})
+        current = user_input if user_input is not None else {**self.config_entry.data, **self.config_entry.options}
+        return self.async_show_form(step_id="ev", data_schema=ev_schema(current), errors=errors)

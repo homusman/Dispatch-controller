@@ -4,7 +4,11 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .entity import DispatchEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([EnableDispatch(entry.runtime_data)])
+    if getattr(entry.runtime_data, "is_ev", False):
+        from .ev_entities import EVEnable
+        async_add_entities([EVEnable(entry.runtime_data)])
+    else:
+        async_add_entities([EnableDispatch(entry.runtime_data)])
 
 class EnableDispatch(DispatchEntity, SwitchEntity, RestoreEntity):
     def __init__(self, coordinator):

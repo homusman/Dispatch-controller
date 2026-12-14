@@ -20,7 +20,11 @@ SENSORS = (
 
 )
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([DispatchSensor(entry.runtime_data, *args) for args in SENSORS])
+    if getattr(entry.runtime_data, "is_ev", False):
+        from .ev_entities import EVStatus
+        async_add_entities([EVStatus(entry.runtime_data)])
+    else:
+        async_add_entities([DispatchSensor(entry.runtime_data, *args) for args in SENSORS])
 
 class DispatchSensor(DispatchEntity, SensorEntity):
     def __init__(self, coordinator, key, name, unit):

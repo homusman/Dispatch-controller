@@ -133,3 +133,8 @@ The value restores after restart/reload. Changing it refreshes Shadow prediction
 ## Restart behaviour
 
 Explicit Dispatch enabled choices persist across Core restart and integration reload. The first upgrade imports the previous switch state if Home Assistant has retained it; new installations and unknown prior states stay off. Confirm the switch and enable it once after upgrading if no previous state can be recovered. Shutdown safety writes do not erase a saved On choice. Valid/fresh plan and actuator checks still apply before commanding equipment.
+
+## Family EV charging
+
+Add an independent **EV charging** instance to configure vehicle inputs and charger controls as they become available. New controllers remain off until explicitly enabled. See [the family page and setup/recovery guide](https://github.com/homusman/unPlugged-forecast/blob/main/docs/family-charging.md).
+

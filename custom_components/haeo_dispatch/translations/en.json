@@ -3,6 +3,13 @@
   "config": {
     "step": {
       "user": {
+        "title": "Choose a controller",
+        "menu_options": {
+          "battery": "Stationary batteries",
+          "ev": "EV charging"
+        }
+      },
+      "battery": {
         "title": "Configure HAEO dispatch inputs and actuators",
         "description": "Select HAEO plan sensors and the corresponding real inverter actuators. Dispatch starts disabled.",
         "data": {
@@ -32,10 +39,44 @@
           "grid_hysteresis_w": "Additional watts above the deadband needed to enter Arbitrage. Zero disables hysteresis.",
           "solis_dispatch_host": "Leave blank only when the Solis integration can unambiguously select your inverter, as in the manual service test. Set its configured host when multiple Solis inverters are present."
         }
+      },
+      "ev": {
+        "title": "EV charging",
+        "description": "Inputs can be connected later. New controllers stay off until explicitly enabled. Use a charging switch, or start/stop buttons with charging feedback.",
+        "data": {
+          "name": "Controller name",
+          "request_entity": "unPlugged Charge schedule",
+          "plan_entity": "HAEO EV charge power",
+          "plugged_entity": "Vehicle plugged in",
+          "soc_entity": "Vehicle state of charge (%)",
+          "ceiling_entity": "Car maximum charge percentage (optional)",
+          "limit_number": "Charger current/power limit (A, W or kW)",
+          "charge_switch": "Start/stop charging switch",
+          "start_button": "Start charging button (alternative)",
+          "stop_button": "Stop charging button (alternative)",
+          "charging_state": "Charging state (required with buttons)",
+          "power_entity": "Measured EVSE power (optional)",
+          "max_power_kw": "Maximum charging power (kW)",
+          "voltage": "Voltage per phase",
+          "min_current_a": "Minimum charging current (A)",
+          "max_current_a": "Maximum charging current (A)",
+          "fallback_ceiling_soc": "Charge ceiling if no car-limit input (%)",
+          "soc_max_age_minutes": "Maximum SoC reading age (minutes)",
+          "phases": "Charging phases",
+          "plan_positive_charge": "Positive HAEO plan power means charging",
+          "deadline_protection": "Best-effort departure minimum protection"
+        },
+        "data_descriptions": {
+          "deadline_protection": "When departure is at risk, bounded charging can override HAEO to reach the minimum. Best effort; disable to follow only HAEO.",
+          "fallback_ceiling_soc": "Used only when no car-limit entity is bound. The controller never raises the car limit.",
+          "plan_entity": "Choose the EV charge-power output. If using active power instead, configure the sign below."
+        }
       }
     },
     "error": {
-      "invalid_grid_threshold": "Enter a finite nonnegative power in watts."
+      "invalid_grid_threshold": "Enter a finite nonnegative power in watts.",
+      "invalid_ev_limits": "Enter finite, consistent charging limits.",
+      "ev_already_bound": "This charging request or actuator is already used by another EV controller."
     }
   },
   "options": {
@@ -70,10 +111,44 @@
           "grid_hysteresis_w": "Additional watts above the deadband needed to enter Arbitrage. Zero disables hysteresis.",
           "solis_dispatch_host": "Leave blank only when the Solis integration can unambiguously select your inverter, as in the manual service test. Set its configured host when multiple Solis inverters are present."
         }
+      },
+      "ev": {
+        "title": "EV charging",
+        "description": "Inputs can be connected later. New controllers stay off until explicitly enabled. Use a charging switch, or start/stop buttons with charging feedback.",
+        "data": {
+          "name": "Controller name",
+          "request_entity": "unPlugged Charge schedule",
+          "plan_entity": "HAEO EV charge power",
+          "plugged_entity": "Vehicle plugged in",
+          "soc_entity": "Vehicle state of charge (%)",
+          "ceiling_entity": "Car maximum charge percentage (optional)",
+          "limit_number": "Charger current/power limit (A, W or kW)",
+          "charge_switch": "Start/stop charging switch",
+          "start_button": "Start charging button (alternative)",
+          "stop_button": "Stop charging button (alternative)",
+          "charging_state": "Charging state (required with buttons)",
+          "power_entity": "Measured EVSE power (optional)",
+          "max_power_kw": "Maximum charging power (kW)",
+          "voltage": "Voltage per phase",
+          "min_current_a": "Minimum charging current (A)",
+          "max_current_a": "Maximum charging current (A)",
+          "fallback_ceiling_soc": "Charge ceiling if no car-limit input (%)",
+          "soc_max_age_minutes": "Maximum SoC reading age (minutes)",
+          "phases": "Charging phases",
+          "plan_positive_charge": "Positive HAEO plan power means charging",
+          "deadline_protection": "Best-effort departure minimum protection"
+        },
+        "data_descriptions": {
+          "deadline_protection": "When departure is at risk, bounded charging can override HAEO to reach the minimum. Best effort; disable to follow only HAEO.",
+          "fallback_ceiling_soc": "Used only when no car-limit entity is bound. The controller never raises the car limit.",
+          "plan_entity": "Choose the EV charge-power output. If using active power instead, configure the sign below."
+        }
       }
     },
     "error": {
-      "invalid_grid_threshold": "Enter a finite nonnegative power in watts."
+      "invalid_grid_threshold": "Enter a finite nonnegative power in watts.",
+      "invalid_ev_limits": "Enter finite, consistent charging limits.",
+      "ev_already_bound": "This charging request or actuator is already used by another EV controller."
     }
   }
 }
