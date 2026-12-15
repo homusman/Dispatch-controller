@@ -180,6 +180,13 @@ class EVChargingCoordinator:
         if mode == "Paused":
             return 0.0, "Paused by family"
         maximum = finite(self.config.get("max_power_kw", 7), "maximum charging power", 0.1, 50)
+        limit = self._state("limit_number")
+        unit = limit.attributes.get("unit_of_measurement")
+        setting = limit_setting(maximum, unit, limit.attributes, self.config)
+        if setting is None or setting <= 0:
+            raise ValueError("Configured charger limits cannot supply the minimum charging current")
+        per_unit = {"A": int(self.config.get("phases", 1)) * float(self.config.get("voltage", 230)) / 1000, "W": 0.001, "kW": 1.0}[unit]
+        maximum = setting * per_unit
         if mode == "Charge now" and soc < min(minimum, ceiling) - 0.1:
             return maximum, "Charging promptly to the required minimum"
         if data.get("mode", "Off") in ("Off", "Skip"):

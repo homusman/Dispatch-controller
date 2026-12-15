@@ -129,3 +129,12 @@ class EVTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(module.limit_setting(50,'W',{'min':0,'max':50000,'step':1},{'max_current_a':16}),3680)
         with self.assertRaises(ValueError):
             module.limit_setting(5,'V',{}, {})
+
+    async def test_departure_safeguard_uses_actual_supported_power_ceiling(self):
+        self.controller.config.update(deadline_protection=True,max_current_a=16,max_power_kw=7)
+        self.states["select.car"].attributes["finish_by"]=(self.now+timedelta(hours=3)).isoformat()
+        self.set("sensor.plan",0,unit_of_measurement="kW")
+        await self.enabled()
+        self.assertIn("departure",self.controller.reason)
+        self.assertEqual(self.calls[0][2]["value"],16)
+        self.assertAlmostEqual(self.controller.requested_power_kw,3.68)
